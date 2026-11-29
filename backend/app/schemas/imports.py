@@ -18,3 +18,13 @@ class ImportErrorResponse(BaseModel):
 
     detail: str
     errors: list[ImportIssue]
+
+
+class DataImportResult(BaseModel):
+    """Liczba rekordów dodanych z każdego pliku paczki."""
+
+    rooms: int
+    groups: int
+    courses: int
+    teachers: int
+    assignments: int
