@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import Assignment, Course, Room, StudentGroup, Teacher
+from app.models import Assignment, AssignmentGroup, Course, Room, StudentGroup, Teacher
 
 URL = "/api/imports"
 
@@ -34,7 +34,7 @@ def _count(db: Session, model: type) -> int:
     return db.scalar(select(func.count()).select_from(model)) or 0
 
 
-def test_imports_all_files_as_one_bundle(client: TestClient) -> None:
+def test_imports_all_files_as_one_bundle(client: TestClient, db: Session) -> None:
     response = client.post(URL, files=_upload_files())
 
     assert response.status_code == 200
@@ -45,6 +45,9 @@ def test_imports_all_files_as_one_bundle(client: TestClient) -> None:
         "teachers": 1,
         "assignments": 1,
     }
+    assignment = db.scalar(select(Assignment))
+    assert assignment is not None
+    assert [group.code for group in assignment.groups] == ["INF-2A"]
 
 
 def test_import_reports_reference_and_room_capacity_errors_without_saving(
@@ -78,6 +81,7 @@ def test_import_reports_reference_and_room_capacity_errors_without_saving(
     assert _count(db, Course) == 0
     assert _count(db, Teacher) == 0
     assert _count(db, Assignment) == 0
+    assert _count(db, AssignmentGroup) == 0
 
 
 def test_import_reports_missing_columns_and_invalid_types(client: TestClient) -> None:
@@ -136,3 +140,4 @@ def test_database_failure_rolls_back_every_inserted_entity(
     assert _count(db, Course) == 0
     assert _count(db, Teacher) == 0
     assert _count(db, Assignment) == 0
+    assert _count(db, AssignmentGroup) == 0

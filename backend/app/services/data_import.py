@@ -69,7 +69,7 @@ def import_data_bundle(db: Session, files: Mapping[str, FileUpload]) -> dict[str
                     Assignment(
                         course_id=course_by_code[values["course_code"]].id,
                         teacher_id=teacher_by_external_id[values["teacher_external_id"]].id,
-                        group_id=group_by_code[values["group_code"]].id,
+                        groups=[group_by_code[values["group_code"]]],
                         class_type=values["class_type"],
                         required_room_type=values["required_room_type"],
                         units_per_week=values["units_per_week"],
