@@ -1,32 +1,70 @@
-"""Walidacja i transakcyjny import paczki danych wejściowych (FR-04, FR-05, NFR-05)."""
+"""Walidacja i transakcyjny import paczki danych wejściowych (FR-04, FR-05, FR-07, NFR-05).
+
+Reguły i komunikaty opisuje specyfikacja D-03 (`docs/format-importu.md`, sekcje 4–6).
+Walidacja przebiega etapami: plik → wiersz → spójność referencji między plikami →
+pojemność sal. Dopiero gdy cała paczka jest poprawna, dotychczasowe dane wejściowe są
+zastępowane nowymi w jednej transakcji – błąd zapisu wycofuje całość.
+"""
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import Assignment, ClassType, Course, Room, RoomType, StudentGroup, Teacher
+from app.models import (
+    Assignment,
+    AssignmentGroup,
+    ClassType,
+    Course,
+    Room,
+    RoomType,
+    StudentGroup,
+    Teacher,
+)
 from app.schemas.imports import ImportIssue
 from app.services.tabular import TabularFileError, parse_table
 
 FileUpload = tuple[bytes, str | None]
+Parser = Callable[[Any], Any]
+
+MAX_REPORTED_ISSUES = 1000
+GROUP_SEPARATOR = "|"
 
 
 @dataclass(frozen=True)
 class _FileSpec:
-    columns: tuple[str, ...]
-    parsers: Mapping[str, Callable[[Any], Any]]
+    required: tuple[str, ...]
+    parsers: Mapping[str, Parser]
+    key_column: str | None = None
+    optional: tuple[str, ...] = ()
+
+
+@dataclass
+class _ParsedFile:
+    """Wynik parsowania jednego pliku paczki."""
+
+    ok: bool = False  # plik wczytany (format, nagłówek, kolumny) – wiersze mogą mieć błędy
+    has_errors: bool = False  # jakikolwiek błąd w pliku lub w jego wierszach
+    records: list[tuple[int, dict[str, Any]]] = field(default_factory=list)  # wiersze bez błędów
+    # Wszystkie wiersze z poprawnie odczytanymi kolumnami – do sprawdzania referencji także
+    # w wierszach, w których inna kolumna ma błąd (pełny raport, D-03 sekcja 6).
+    partial_rows: list[tuple[int, dict[str, Any]]] = field(default_factory=list)
+    keys: set[str] = field(default_factory=set)  # poprawne klucze, także z wierszy z błędami
 
 
 class DataImportValidationError(ValueError):
-    """Paczka zawiera błędne dane; `issues` opisuje wszystkie znalezione problemy."""
+    """Paczka zawiera błędne dane; `issues` opisuje znalezione problemy."""
 
     def __init__(self, issues: list[ImportIssue]) -> None:
-        super().__init__("Paczka danych wejściowych zawiera błędy.")
-        self.message = "Paczka danych wejściowych zawiera błędy."
+        message = "Paczka danych wejściowych zawiera błędy – nic nie zostało zapisane."
+        if len(issues) > MAX_REPORTED_ISSUES:
+            message += f" Pokazano pierwsze {MAX_REPORTED_ISSUES} z {len(issues)} błędów."
+            issues = issues[:MAX_REPORTED_ISSUES]
+        super().__init__(message)
+        self.message = message
         self.issues = issues
 
 
@@ -35,265 +73,329 @@ class DataImportConflictError(RuntimeError):
 
 
 def import_data_bundle(db: Session, files: Mapping[str, FileUpload]) -> dict[str, int]:
-    """Dopisuje nową paczkę danych w jednej transakcji; nie nadpisuje istniejących rekordów."""
-    records, issues = _parse_files(files)
+    """Waliduje komplet pięciu plików i zastępuje nimi dane wejściowe (w całości albo wcale)."""
+    parsed, issues = _parse_files(files)
+    issues += _validate_references(parsed)
+    issues += _validate_room_capacity(parsed)
     if issues:
+        file_order = list(_FILE_SPECS)
+        issues.sort(key=lambda issue: (file_order.index(issue.file), issue.row or 0))
         raise DataImportValidationError(issues)
 
     try:
         with db.begin():
-            rooms = list(db.scalars(select(Room)))
-            groups = list(db.scalars(select(StudentGroup)))
-            teachers = list(db.scalars(select(Teacher)))
-            courses = list(db.scalars(select(Course)))
-
-            issues = _validate_database_state(records, rooms, groups, teachers, courses)
-            if issues:
-                raise DataImportValidationError(issues)
-
-            new_rooms = [Room(**values) for _, values in records["rooms"]]
-            new_groups = [StudentGroup(**values) for _, values in records["groups"]]
-            new_teachers = [Teacher(**values) for _, values in records["teachers"]]
-            new_courses = [Course(**values) for _, values in records["courses"]]
-            db.add_all([*new_rooms, *new_groups, *new_teachers, *new_courses])
-            db.flush()
-
-            group_by_code = {group.code: group for group in [*groups, *new_groups]}
-            teacher_by_external_id = {
-                teacher.external_id: teacher for teacher in [*teachers, *new_teachers]
-            }
-            course_by_code = {course.code: course for course in [*courses, *new_courses]}
-
-            db.add_all(
-                [
-                    Assignment(
-                        course_id=course_by_code[values["course_code"]].id,
-                        teacher_id=teacher_by_external_id[values["teacher_external_id"]].id,
-                        groups=[group_by_code[values["group_code"]]],
-                        class_type=values["class_type"],
-                        required_room_type=values["required_room_type"],
-                        units_per_week=values["units_per_week"],
-                    )
-                    for _, values in records["assignments"]
-                ]
-            )
-            db.flush()
+            _replace_input_data(db, parsed)
     except IntegrityError as exc:
         raise DataImportConflictError(
             "Baza odrzuciła zapis paczki; dane mogły zostać równocześnie zmienione. "
             "Ponów import po odświeżeniu danych."
         ) from exc
 
-    return {name: len(rows) for name, rows in records.items()}
+    return {name: len(parsed[name].records) for name in _FILE_SPECS}
+
+
+# --- Etap 1–2: pliki i wiersze ------------------------------------------------------------
 
 
 def _parse_files(
     files: Mapping[str, FileUpload],
-) -> tuple[dict[str, list[tuple[int, dict[str, Any]]]], list[ImportIssue]]:
-    records: dict[str, list[tuple[int, dict[str, Any]]]] = {name: [] for name in _FILE_SPECS}
+) -> tuple[dict[str, _ParsedFile], list[ImportIssue]]:
+    parsed: dict[str, _ParsedFile] = {}
     issues: list[ImportIssue] = []
 
     for name, spec in _FILE_SPECS.items():
+        result = parsed[name] = _ParsedFile()
         file_upload = files.get(name)
         if file_upload is None:
-            issues.append(ImportIssue(message=f"Brak wymaganego pliku „{name}.csv”."))
+            result.has_errors = True
+            issues.append(ImportIssue(file=name, message=f"Brak wymaganego pliku „{name}”."))
             continue
 
         content, filename = file_upload
-        display_name = filename or f"{name}.csv"
         try:
-            table = parse_table(content, filename, required_columns=spec.columns)
+            table = parse_table(
+                content, filename, required_columns=spec.required, optional_columns=spec.optional
+            )
         except TabularFileError as exc:
-            issues.append(ImportIssue(message=f"{display_name}: {exc}"))
+            result.has_errors = True
+            issues.append(ImportIssue(file=name, message=str(exc)))
             continue
+        result.ok = True
 
+        first_row_by_key: dict[str, int] = {}
         for row in table.rows:
-            row_values: dict[str, Any] = {}
-            row_has_errors = False
+            values: dict[str, Any] = {}
+            row_ok = True
             for column, parser in spec.parsers.items():
-                value = row.values[column]
                 try:
-                    row_values[column] = parser(value)
+                    values[column] = parser(row.values.get(column))
                 except ValueError as exc:
+                    row_ok = False
+                    issues.append(
+                        ImportIssue(file=name, row=row.row_number, column=column, message=str(exc))
+                    )
+
+            if spec.key_column and spec.key_column in values:
+                key = values[spec.key_column]
+                if key in first_row_by_key:
+                    row_ok = False
                     issues.append(
                         ImportIssue(
+                            file=name,
                             row=row.row_number,
-                            column=column,
-                            message=f"{display_name}: {exc}",
+                            column=spec.key_column,
+                            message=(
+                                f"Wartość „{key}” powtarza się – występuje już w wierszu "
+                                f"{first_row_by_key[key]}."
+                            ),
                         )
                     )
-                    row_has_errors = True
-            if not row_has_errors:
-                records[name].append((row.row_number, row_values))
+                else:
+                    first_row_by_key[key] = row.row_number
+                    result.keys.add(key)
 
-        key_column = {
-            "rooms": "code",
-            "groups": "code",
-            "courses": "code",
-            "teachers": "external_id",
-        }.get(name)
-        if key_column:
-            seen: set[str] = set()
-            for row_number, values in records[name]:
-                value = values[key_column]
-                if value in seen:
-                    issues.append(
-                        ImportIssue(
-                            row=row_number,
-                            column=key_column,
-                            message=f"{display_name}: powtórzona wartość „{value}”.",
-                        )
-                    )
-                seen.add(value)
+            result.partial_rows.append((row.row_number, values))
+            if row_ok:
+                result.records.append((row.row_number, values))
+            else:
+                result.has_errors = True
 
-    return records, issues
+    return parsed, issues
 
 
-def _validate_database_state(
-    records: dict[str, list[tuple[int, dict[str, Any]]]],
-    rooms: list[Room],
-    groups: list[StudentGroup],
-    teachers: list[Teacher],
-    courses: list[Course],
-) -> list[ImportIssue]:
+# --- Etap 3: spójność referencji ----------------------------------------------------------
+
+
+_REFERENCES = (
+    ("course_code", "courses", "przedmiotów"),
+    ("teacher_external_id", "teachers", "prowadzących"),
+)
+
+
+def _validate_references(parsed: dict[str, _ParsedFile]) -> list[ImportIssue]:
     issues: list[ImportIssue] = []
-    existing_keys = {
-        "rooms": {room.code for room in rooms},
-        "groups": {group.code for group in groups},
-        "courses": {course.code for course in courses},
-        "teachers": {teacher.external_id for teacher in teachers if teacher.external_id},
-    }
-    key_columns = {
-        "rooms": "code",
-        "groups": "code",
-        "courses": "code",
-        "teachers": "external_id",
-    }
-    for file_name, column in key_columns.items():
-        for row_number, values in records[file_name]:
-            value = values[column]
-            if value in existing_keys[file_name]:
+    groups_file = parsed["groups"]
+    for row_number, values in parsed["assignments"].partial_rows:
+        for column, file_name, label in _REFERENCES:
+            target = parsed[file_name]
+            # Gdy plik docelowy się nie wczytał, każde odwołanie byłoby „błędne” – pomijamy.
+            if target.ok and column in values and values[column] not in target.keys:
                 issues.append(
                     ImportIssue(
+                        file="assignments",
                         row=row_number,
                         column=column,
-                        message=f"{file_name}.csv: wartość „{value}” już istnieje w bazie.",
+                        message=f"„{values[column]}” nie występuje w pliku {label}.",
                     )
                 )
-
-    imported_groups = {values["code"]: values for _, values in records["groups"]}
-    group_sizes = {group.code: group.size for group in groups}
-    group_sizes.update({code: values["size"] for code, values in imported_groups.items()})
-    course_codes = {course.code for course in courses}
-    course_codes.update(values["code"] for _, values in records["courses"])
-    teacher_ids = {teacher.external_id for teacher in teachers if teacher.external_id}
-    teacher_ids.update(values["external_id"] for _, values in records["teachers"])
-
-    rooms_by_type: dict[RoomType, list[int]] = {}
-    for room in rooms:
-        rooms_by_type.setdefault(room.room_type, []).append(room.capacity)
-    for _, values in records["rooms"]:
-        rooms_by_type.setdefault(values["room_type"], []).append(values["capacity"])
-
-    for row_number, values in records["assignments"]:
-        for column, valid_values, label in (
-            ("course_code", course_codes, "przedmiotu"),
-            ("teacher_external_id", teacher_ids, "prowadzącego"),
-            ("group_code", group_sizes, "grupy"),
-        ):
-            value = values[column]
-            if value not in valid_values:
+        if groups_file.ok and "group_code" in values:
+            missing = [code for code in values["group_code"] if code not in groups_file.keys]
+            if missing:
                 issues.append(
                     ImportIssue(
+                        file="assignments",
                         row=row_number,
-                        column=column,
-                        message=f"assignments.csv: nie znaleziono {label} „{value}”.",
+                        column="group_code",
+                        message=(
+                            f"{_quote(missing)} nie występuje w pliku grup."
+                            if len(missing) == 1
+                            else f"{_quote(missing)} nie występują w pliku grup."
+                        ),
                     )
                 )
+    return issues
 
-        group_size = group_sizes.get(values["group_code"])
-        if group_size is None:
-            continue
-        capacities = rooms_by_type.get(values["required_room_type"], [])
-        if not any(capacity >= group_size for capacity in capacities):
+
+# --- Etap 4: pojemność sal (FR-07) --------------------------------------------------------
+
+
+def _validate_room_capacity(parsed: dict[str, _ParsedFile]) -> list[ImportIssue]:
+    # Przy błędach w salach lub grupach wynik byłby mylący (D-03, sekcja 6, pkt 4).
+    if parsed["rooms"].has_errors or parsed["groups"].has_errors:
+        return []
+
+    max_capacity: dict[RoomType, int] = {}
+    for _, room in parsed["rooms"].records:
+        max_capacity[room["room_type"]] = max(
+            max_capacity.get(room["room_type"], 0), room["capacity"]
+        )
+    group_sizes = {group["code"]: group["size"] for _, group in parsed["groups"].records}
+
+    issues: list[ImportIssue] = []
+    for row_number, values in parsed["assignments"].records:
+        if any(code not in group_sizes for code in values["group_code"]):
+            continue  # już zgłoszone jako błąd referencji
+        needed = sum(group_sizes[code] for code in values["group_code"])
+        room_type = values["required_room_type"]
+        if max_capacity.get(room_type, 0) < needed:
+            suffix = " (suma grup zajęć łączonych)" if len(values["group_code"]) > 1 else ""
             issues.append(
                 ImportIssue(
+                    file="assignments",
                     row=row_number,
-                    column="required_room_type",
+                    column="group_code",
                     message=(
-                        "assignments.csv: brak sali typu "
-                        f"„{values['required_room_type'].value}” o pojemności co najmniej "
-                        f"{group_size} dla grupy „{values['group_code']}”."
+                        f"Żadna sala typu {room_type.value} nie pomieści {needed} osób{suffix}."
                     ),
                 )
             )
     return issues
 
 
-def _text(value: Any) -> str:
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    raise ValueError("Wartość jest wymagana i musi być tekstem.")
+# --- Zapis --------------------------------------------------------------------------------
 
 
-def _optional_text(value: Any) -> str:
+def _replace_input_data(db: Session, parsed: dict[str, _ParsedFile]) -> None:
+    """Usuwa dotychczasowe dane wejściowe i zapisuje nowe (wywoływane w transakcji)."""
+    for model in (AssignmentGroup, Assignment, Teacher, Course, StudentGroup, Room):
+        db.execute(delete(model))
+
+    def build(model: type, file_name: str) -> list[Any]:
+        return [model(**values) for _, values in parsed[file_name].records]
+
+    groups = build(StudentGroup, "groups")
+    teachers = build(Teacher, "teachers")
+    courses = build(Course, "courses")
+    db.add_all([*build(Room, "rooms"), *groups, *teachers, *courses])
+    db.flush()
+
+    group_by_code = {group.code: group for group in groups}
+    teacher_by_id = {teacher.external_id: teacher for teacher in teachers}
+    course_by_code = {course.code: course for course in courses}
+    db.add_all(
+        Assignment(
+            course=course_by_code[values["course_code"]],
+            teacher=teacher_by_id[values["teacher_external_id"]],
+            groups=[group_by_code[code] for code in values["group_code"]],
+            class_type=values["class_type"],
+            required_room_type=values["required_room_type"],
+            units_per_week=values["units_per_week"],
+        )
+        for _, values in parsed["assignments"].records
+    )
+    db.flush()
+
+
+# --- Parsery wartości ---------------------------------------------------------------------
+
+
+def _as_text(value: Any) -> str | None:
     if value is None:
-        return ""
-    if isinstance(value, str):
-        return value.strip()
-    raise ValueError("Wartość musi być tekstem.")
-
-
-def _positive_integer(value: Any) -> int:
+        return None
     if isinstance(value, bool):
-        raise ValueError("Wartość musi być dodatnią liczbą całkowitą.")
-    if isinstance(value, int):
-        number = value
-    elif (isinstance(value, float) and value.is_integer()) or (
-        isinstance(value, str) and value.isdecimal()
-    ):
-        number = int(value)
-    else:
-        raise ValueError("Wartość musi być dodatnią liczbą całkowitą.")
-    if number <= 0:
-        raise ValueError("Wartość musi być dodatnią liczbą całkowitą.")
-    return number
+        raise ValueError(f"„{value}” nie jest tekstem.")
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)  # np. kod „101” zapisany w XLSX jako liczba
+    if isinstance(value, str | int | float):
+        return str(value).strip() or None
+    raise ValueError(f"„{value}” nie jest tekstem.")
 
 
-def _enum(enum_type: type[RoomType] | type[ClassType]) -> Callable[[Any], Any]:
+def _text(max_length: int, *, required: bool = True) -> Parser:
+    def parse(value: Any) -> str:
+        text = _as_text(value)
+        if text is None:
+            if required:
+                raise ValueError("Brak wartości.")
+            return ""
+        if len(text) > max_length:
+            raise ValueError(f"Tekst jest dłuższy niż {max_length} znaków.")
+        return text
+
+    return parse
+
+
+def _integer(minimum: int, maximum: int) -> Parser:
+    def parse(value: Any) -> int:
+        if value is None:
+            raise ValueError("Brak wartości.")
+        if isinstance(value, bool):
+            raise ValueError(f"„{value}” nie jest liczbą całkowitą.")
+        if isinstance(value, int):
+            number = value
+        elif (isinstance(value, float) and value.is_integer()) or (
+            isinstance(value, str) and value.lstrip("-").isdecimal()
+        ):
+            number = int(value)
+        else:
+            raise ValueError(f"„{value}” nie jest liczbą całkowitą.")
+        if not minimum <= number <= maximum:
+            raise ValueError(f"Wartość {number} jest spoza zakresu {minimum}–{maximum}.")
+        return number
+
+    return parse
+
+
+def _enum(enum_type: type[RoomType] | type[ClassType]) -> Parser:
+    allowed = ", ".join(member.value for member in enum_type)
+
     def parse(value: Any) -> Any:
+        if value is None:
+            raise ValueError(f"Brak wartości; dozwolone: {allowed}.")
         if isinstance(value, str):
             try:
                 return enum_type(value.strip().lower())
             except ValueError:
                 pass
-        allowed = ", ".join(member.value for member in enum_type)
         raise ValueError(f"Nieznana wartość „{value}”; dozwolone: {allowed}.")
 
     return parse
 
 
+def _group_codes(value: Any) -> tuple[str, ...]:
+    """Kod grupy albo kilka kodów zajęć łączonych rozdzielonych `|`."""
+    text = _as_text(value)
+    if text is None:
+        raise ValueError("Brak wartości.")
+    codes = tuple(code.strip() for code in text.split(GROUP_SEPARATOR))
+    if any(not code for code in codes):
+        raise ValueError(
+            f"Pusty kod grupy w „{text}” – kody zajęć łączonych rozdziel znakiem "
+            f"„{GROUP_SEPARATOR}”, np. INF-2A{GROUP_SEPARATOR}INF-2B."
+        )
+    duplicates = sorted({code for code in codes if codes.count(code) > 1})
+    if duplicates:
+        raise ValueError(f"Grupa {_quote(duplicates)} jest podana więcej niż raz.")
+    return codes
+
+
+def _quote(values: list[str]) -> str:
+    return ", ".join(f"„{value}”" for value in values)
+
+
 _FILE_SPECS: dict[str, _FileSpec] = {
     "rooms": _FileSpec(
-        ("code", "capacity", "room_type"),
-        {"code": _text, "capacity": _positive_integer, "room_type": _enum(RoomType)},
+        required=("code", "capacity", "room_type"),
+        parsers={
+            "code": _text(32),
+            "capacity": _integer(1, 10_000),
+            "room_type": _enum(RoomType),
+        },
+        key_column="code",
     ),
     "groups": _FileSpec(
-        ("code", "name", "size"),
-        {"code": _text, "name": _text, "size": _positive_integer},
+        required=("code", "name", "size"),
+        parsers={"code": _text(32), "name": _text(200), "size": _integer(1, 10_000)},
+        key_column="code",
     ),
-    "courses": _FileSpec(("code", "name"), {"code": _text, "name": _text}),
     "teachers": _FileSpec(
-        ("external_id", "title", "first_name", "last_name"),
-        {
-            "external_id": _text,
-            "title": _optional_text,
-            "first_name": _text,
-            "last_name": _text,
+        required=("external_id", "first_name", "last_name"),
+        optional=("title",),
+        parsers={
+            "external_id": _text(64),
+            "title": _text(64, required=False),
+            "first_name": _text(100),
+            "last_name": _text(100),
         },
+        key_column="external_id",
+    ),
+    "courses": _FileSpec(
+        required=("code", "name"),
+        parsers={"code": _text(64), "name": _text(200)},
+        key_column="code",
     ),
     "assignments": _FileSpec(
-        (
+        required=(
             "course_code",
             "teacher_external_id",
             "group_code",
@@ -301,13 +403,13 @@ _FILE_SPECS: dict[str, _FileSpec] = {
             "required_room_type",
             "units_per_week",
         ),
-        {
-            "course_code": _text,
-            "teacher_external_id": _text,
-            "group_code": _text,
+        parsers={
+            "course_code": _text(64),
+            "teacher_external_id": _text(64),
+            "group_code": _group_codes,
             "class_type": _enum(ClassType),
             "required_room_type": _enum(RoomType),
-            "units_per_week": _positive_integer,
+            "units_per_week": _integer(1, 50),
         },
     ),
 }

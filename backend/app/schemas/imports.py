@@ -4,6 +4,11 @@ from pydantic import BaseModel, Field
 
 
 class ImportIssue(BaseModel):
+    file: str | None = Field(
+        default=None,
+        description="Plik paczki, którego dotyczy błąd (np. `rooms`); pusty przy imporcie "
+        "jednego pliku.",
+    )
     row: int | None = Field(
         default=None,
         description="Numer wiersza w pliku (nagłówek = 1) albo pozycja na liście w żądaniu JSON "
@@ -21,7 +26,7 @@ class ImportErrorResponse(BaseModel):
 
 
 class DataImportResult(BaseModel):
-    """Liczba rekordów dodanych z każdego pliku paczki."""
+    """Liczba rekordów zapisanych z każdego pliku paczki (zastąpiły dotychczasowe dane)."""
 
     rooms: int
     groups: int

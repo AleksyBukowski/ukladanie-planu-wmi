@@ -31,7 +31,7 @@ def import_bundle(
     assignments: UploadFile | None = File(default=None),
     db: Session = Depends(get_db),
 ) -> DataImportResult | JSONResponse:
-    """Waliduje i dopisuje kompletną paczkę CSV/XLSX w jednej transakcji."""
+    """Waliduje komplet pięciu plików CSV/XLSX i zastępuje nimi dane wejściowe w transakcji."""
     uploaded_files = {
         "rooms": rooms,
         "groups": groups,
