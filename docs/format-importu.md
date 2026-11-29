@@ -170,13 +170,13 @@ Błędy danych: `422` z ciałem `{ "detail": "...", "errors": [{ "file", "row", 
 (`file` jest pusty przy imporcie jednego pliku). Za duży plik: `413`.
 
 Implementacja: parser CSV/XLSX `backend/app/services/tabular.py`, siatka
-`backend/app/services/time_grid.py`, dane wejściowe `backend/app/services/data_import.py`
-(gałąź SCRUM-22).
+`backend/app/services/time_grid.py`, dane wejściowe `backend/app/services/data_import.py`.
 
-**Stan implementacji (20.11.2026):** siatka godzin – zgodna ze specyfikacją. Dane wejściowe –
-SCRUM-22 realizuje sekcje 4–6 z wyjątkiem **zajęć łączonych** (wiele kodów w `group_code`,
-suma liczebności w regule pojemności), które trzeba dodać przy dostosowaniu importu do relacji
-M:N `Assignment.groups` z SCRUM-19.
+**Stan implementacji (29.11.2026):** siatka godzin i dane wejściowe – zgodne ze specyfikacją
+(SCRUM-22: sekcje 4–6, w tym zajęcia łączone zapisywane w relacji M:N `Assignment.groups`).
+Zastąpienie danych wejściowych (usunięcie starych sal, grup, prowadzących, przedmiotów i
+przypisań oraz zapis nowych) wykonuje się w jednej transakcji – błąd zapisu wycofuje całość
+(`409`), a poprzednie dane zostają bez zmian.
 
 ## 8. Odwzorowanie eksportu USOS
 
