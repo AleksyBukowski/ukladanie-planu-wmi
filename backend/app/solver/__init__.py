@@ -1,6 +1,5 @@
-"""Moduł generowania planu (P-03, Google OR-Tools CP-SAT).
+"""Generowanie propozycji planu – Google OR-Tools CP-SAT (FR-07, FR-08, FR-10, FR-11, P-03).
 
-Solver powinien przyjmować zwykłe struktury danych (dataclassy), a nie obiekty ORM,
-żeby dało się go uruchamiać w osobnym procesie z limitem czasu (FR-11) i testować
-na małych, ręcznie zbudowanych przykładach.
+- `model` – czysty model optymalizacyjny (bez bazy danych), opis w docs/model-optymalizacyjny.md,
+- `runner` – uruchomienie modelu w osobnym procesie z limitem czasu.
 """

@@ -3,6 +3,7 @@ import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { AppLayout } from './layout/AppLayout';
 import { ImportPage } from './pages/ImportPage';
 import { PlaceholderPage } from './pages/PlaceholderPage';
+import { PlanGenerationPage } from './pages/PlanGenerationPage';
 import { TimeSlotPage } from './pages/TimeSlotPage';
 
 // Nowy widok: utwórz plik w src/pages/ i podmień odpowiedni PlaceholderPage poniżej.
@@ -22,6 +23,10 @@ export const router = createBrowserRouter([
             requirements="FR-12, FR-13, FR-14"
           />
         ),
+      },
+      {
+        path: 'generowanie',
+        element: <PlanGenerationPage />,
       },
       {
         path: 'wersje',

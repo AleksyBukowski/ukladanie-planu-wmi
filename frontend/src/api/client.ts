@@ -141,3 +141,76 @@ export const importInputData = (files: Record<InputFileKey, File>) => {
   }
   return apiFetch<DataImportSummary>('/imports', { method: 'POST', body: formData });
 };
+
+// --- Generowanie planu (FR-07, FR-10, FR-11) ------------------------------------------------
+
+export type PlanStatus = 'pending' | 'running' | 'completed' | 'failed';
+export type ClassType = 'lecture' | 'exercises' | 'lab';
+export type RoomType = 'lecture_hall' | 'classroom' | 'lab';
+
+export interface PlanSummary {
+  id: number;
+  name: string;
+  status: PlanStatus;
+  time_limit_seconds: number;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  /** Status CP-SAT: OPTIMAL, FEASIBLE, INFEASIBLE, UNKNOWN. */
+  solver_status: string | null;
+  message: string;
+  objective: number | null;
+  scheduled_count: number;
+  unscheduled_count: number;
+  student_gaps: number;
+  undesired_slots: number;
+}
+
+export interface ClassInfo {
+  assignment_id: number;
+  course_code: string;
+  course_name: string;
+  class_type: ClassType;
+  teacher_name: string;
+  group_codes: string[];
+  group_size: number;
+  required_room_type: RoomType;
+}
+
+export interface ScheduledClass extends ClassInfo {
+  time_slot_id: number;
+  day_of_week: number;
+  start_time: string;
+  end_time: string;
+  room_id: number;
+  room_code: string;
+  room_capacity: number;
+}
+
+export interface UnscheduledClass extends ClassInfo {
+  units: number;
+  reason: string;
+}
+
+export interface PlanDetail extends PlanSummary {
+  scheduled: ScheduledClass[];
+  unscheduled: UnscheduledClass[];
+}
+
+export interface PlanGenerateRequest {
+  name?: string;
+  time_limit_seconds?: number;
+}
+
+export const isPlanActive = (plan: PlanSummary) =>
+  plan.status === 'pending' || plan.status === 'running';
+
+export const getPlans = () => apiFetch<PlanSummary[]>('/plans');
+
+export const getPlan = (id: number) => apiFetch<PlanDetail>(`/plans/${id}`);
+
+/** Zleca generowanie (202) – wynik pojawia się po zakończeniu pracy solvera. */
+export const generatePlan = (request: PlanGenerateRequest) =>
+  apiFetch<PlanSummary>('/plans/generate', { method: 'POST', body: JSON.stringify(request) });
+
+export const deletePlan = (id: number) => apiFetch<string>(`/plans/${id}`, { method: 'DELETE' });
