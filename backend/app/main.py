@@ -7,7 +7,8 @@ import app.models  # noqa: F401  – rejestruje modele w Base.metadata
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.db.base import Base
-from app.db.session import engine
+from app.db.session import SessionLocal, engine
+from app.services.plan_generation import fail_interrupted_generations
 
 settings = get_settings()
 
@@ -17,6 +18,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # MVP bez migracji (decyzja z dokumentu wymagań, sekcja 1.1): tabele tworzone przy starcie.
     # Alembic dodamy, gdy w bazie pojawią się dane, których nie da się odtworzyć.
     Base.metadata.create_all(bind=engine)
+    with SessionLocal() as db:
+        fail_interrupted_generations(db)
     yield
 
 

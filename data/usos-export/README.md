@@ -33,5 +33,7 @@ więc za każdym razem tworzy te same pliki. Nadpisuje pliki CSV w tym katalogu.
 - Przypisania są losowane niezależnie, więc obciążenie grup jest nierówne (6–21 zajęć
   tygodniowo), a część przypisań się powtarza.
 - Wykłady są przypisane do pojedynczych grup (bez zajęć łączonych) – 209 wykładów na 6 sal
-  wykładowych prawie wypełnia siatkę 5 dni × 7 bloków, więc solver może nie znaleźć planu bez
-  kolizji. Do poprawy w generatorze: wspólne wykłady dla roku (`group_code` z kilkoma grupami).
+  wykładowych prawie wypełnia siatkę 5 dni × 7 bloków (210 miejsc). Solver mimo to układa
+  wszystkie 600 jednostek bez kolizji (wyniki: `docs/model-optymalizacyjny.md`, sekcja 9), ale
+  zbiór nie ma zapasu na niedostępności prowadzących. Do poprawy w generatorze: wspólne wykłady
+  dla roku (`group_code` z kilkoma grupami).

@@ -115,7 +115,7 @@ backend/
     models/         modele SQLAlchemy (nowe modele zaimportuj w models/__init__.py)
     schemas/        schematy Pydantic (wejście/wyjście API)
     services/       logika: import, walidacja kolizji, eksport
-    solver/         generowanie planu (OR-Tools)
+    solver/         generowanie planu – model CP-SAT i uruchamianie w osobnym procesie (D-05)
     integrations/   klient mock USOS
   tests/            pytest
 frontend/src/

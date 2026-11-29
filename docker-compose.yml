@@ -46,6 +46,8 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-plan}:${POSTGRES_PASSWORD:-plan}@db:5432/${POSTGRES_DB:-plan}
       SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
       USOS_BASE_URL: ${USOS_BASE_URL:-http://mock-usos:8001}
+      SOLVER_DEFAULT_TIME_LIMIT_SECONDS: ${SOLVER_DEFAULT_TIME_LIMIT_SECONDS:-120}
+      SOLVER_WORKERS: ${SOLVER_WORKERS:-8}
     depends_on:
       db:
         condition: service_healthy

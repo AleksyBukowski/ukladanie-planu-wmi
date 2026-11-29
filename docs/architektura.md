@@ -26,7 +26,8 @@ flowchart LR
   w produkcji nginx. Dzięki temu nie potrzebujemy CORS ani konfiguracji adresu API.
 - Prawdziwe USOS API jest poza zakresem MVP. `mock-usos` udaje źródło eksportu – backend
   może pobrać z niego plik i przekazać go temu samemu parserowi co ręczny upload (FR-04).
-- Solver działa w backendzie, w osobnym procesie z limitem czasu (FR-11).
+- Solver działa w backendzie, w osobnym procesie z limitem czasu (FR-11) – model i przebieg
+  generowania: [`model-optymalizacyjny.md`](model-optymalizacyjny.md) (D-05).
 
 ## Model danych (stan początkowy)
 
@@ -36,6 +37,12 @@ erDiagram
     TEACHER ||--o{ ASSIGNMENT : "prowadzi"
     ASSIGNMENT ||--o{ ASSIGNMENT_GROUP : "obejmuje"
     STUDENT_GROUP ||--o{ ASSIGNMENT_GROUP : "uczestniczy"
+    TEACHER ||--o{ TEACHER_AVAILABILITY : "zgłasza"
+    TIME_SLOT ||--o{ TEACHER_AVAILABILITY : "dotyczy"
+    PLAN_VERSION ||--o{ PLAN_ENTRY : "zawiera"
+    ASSIGNMENT ||--o{ PLAN_ENTRY : "jednostka zajęć"
+    TIME_SLOT |o--o{ PLAN_ENTRY : "termin"
+    ROOM |o--o{ PLAN_ENTRY : "sala"
 
     TIME_SLOT {
         int id PK
@@ -80,10 +87,39 @@ erDiagram
         int assignment_id PK, FK
         int group_id PK, FK
     }
+    TEACHER_AVAILABILITY {
+        int teacher_id PK, FK
+        int time_slot_id PK, FK
+        enum kind "unavailable | undesired"
+    }
+    PLAN_VERSION {
+        int id PK
+        string name "NOT NULL"
+        enum status "pending | running | completed | failed"
+        int time_limit_seconds "NOT NULL"
+        datetime created_at
+        string solver_status "OPTIMAL | FEASIBLE | …"
+        int scheduled_count
+        int unscheduled_count
+        int student_gaps
+    }
+    PLAN_ENTRY {
+        int id PK
+        int plan_id FK "NOT NULL"
+        int assignment_id FK "NOT NULL"
+        int time_slot_id FK "NULL = nieprzydzielone"
+        int room_id FK "NULL = nieprzydzielone"
+        string reason "przyczyna nieprzydzielenia"
+    }
 ```
 
-Kod: [`backend/app/models/domain.py`](../backend/app/models/domain.py).
+Kod: [`backend/app/models/domain.py`](../backend/app/models/domain.py) (dane wejściowe),
+[`backend/app/models/planning.py`](../backend/app/models/planning.py) (dostępność, wersje planu).
 
-Do dodania w kolejnych zadaniach: użytkownicy i role (FR-01, FR-02), niedostępności
-prowadzących (FR-08), wersje planu i przydziały zajęć do terminów i sal (FR-11, FR-15),
-uwagi recenzentów (FR-16).
+Niedostępności i niepreferowane godziny prowadzących (FR-08, FR-10) oraz wersje planu z
+przydziałami zajęć do terminów i sal (FR-11) dodano w SCRUM-8 – opis w
+[`model-optymalizacyjny.md`](model-optymalizacyjny.md). Przydziały odwołują się do danych
+wejściowych z `ON DELETE CASCADE`, więc zmiana danych lub siatki wymaga ponownego generowania.
+
+Do dodania w kolejnych zadaniach: użytkownicy i role (FR-01, FR-02), ręczna korekta planu i
+przywracanie wersji (FR-12–FR-15), uwagi recenzentów (FR-16).

@@ -6,8 +6,9 @@ i dodaj go poniżej.
 
 from fastapi import APIRouter
 
-from app.api.routes import health, time_slots
+from app.api.routes import health, plans, time_slots
 
 api_router = APIRouter()
 api_router.include_router(health.router)
+api_router.include_router(plans.router)
 api_router.include_router(time_slots.router)
