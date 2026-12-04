@@ -16,16 +16,28 @@ from app.models.domain import (
     TimeSlot,
     WeekType,
 )
+from app.models.planning import (
+    AvailabilityKind,
+    PlanEntry,
+    PlanStatus,
+    PlanVersion,
+    TeacherAvailability,
+)
 
 __all__ = [
     "Assignment",
     "AssignmentGroup",
+    "AvailabilityKind",
     "ClassType",
     "Course",
+    "PlanEntry",
+    "PlanStatus",
+    "PlanVersion",
     "Room",
     "RoomType",
     "StudentGroup",
     "Teacher",
+    "TeacherAvailability",
     "TimeSlot",
     "WeekType",
 ]

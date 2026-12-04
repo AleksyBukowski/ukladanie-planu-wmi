@@ -7,6 +7,7 @@ import {
   IconUpload,
   IconUser,
   IconUsers,
+  IconWand,
   IconWorld,
 } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
@@ -26,6 +27,7 @@ const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
     title: 'Planowanie',
     items: [
       { to: '/plan', label: 'Plan tygodniowy', icon: <IconCalendar size={18} /> },
+      { to: '/generowanie', label: 'Generowanie planu', icon: <IconWand size={18} /> },
       { to: '/wersje', label: 'Wersje planu', icon: <IconHistory size={18} /> },
       { to: '/grupy', label: 'Grupy', icon: <IconUsers size={18} /> },
       { to: '/prowadzacy', label: 'Prowadzący', icon: <IconUser size={18} /> },
