@@ -1,12 +1,14 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 
 import { AppLayout } from './layout/AppLayout';
+import { GroupsPage } from './pages/GroupsPage';
 import { ImportPage } from './pages/ImportPage';
 import { PlaceholderPage } from './pages/PlaceholderPage';
 import { PlanGenerationPage } from './pages/PlanGenerationPage';
+import { RoomsPage } from './pages/RoomsPage';
+import { TeachersPage } from './pages/TeachersPage';
 import { TimeSlotPage } from './pages/TimeSlotPage';
 
-// Nowy widok: utwórz plik w src/pages/ i podmień odpowiedni PlaceholderPage poniżej.
 export const router = createBrowserRouter([
   {
     path: '/',
@@ -41,36 +43,15 @@ export const router = createBrowserRouter([
       },
       {
         path: 'grupy',
-        element: (
-          <PlaceholderPage
-            eyebrow="Dane"
-            title="Grupy"
-            description="Lista grup zajęciowych z liczebnością."
-            requirements="FR-06"
-          />
-        ),
+        element: <GroupsPage />,
       },
       {
         path: 'prowadzacy',
-        element: (
-          <PlaceholderPage
-            eyebrow="Dane"
-            title="Prowadzący"
-            description="Lista prowadzących i ich niedostępności w siatce tygodniowej."
-            requirements="FR-06, FR-08"
-          />
-        ),
+        element: <TeachersPage />,
       },
       {
         path: 'sale',
-        element: (
-          <PlaceholderPage
-            eyebrow="Dane"
-            title="Sale"
-            description="Lista sal z pojemnością i typem."
-            requirements="FR-06"
-          />
-        ),
+        element: <RoomsPage />,
       },
       {
         path: 'import',
