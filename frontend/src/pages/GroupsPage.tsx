@@ -58,9 +58,7 @@ export function GroupsPage() {
     if (editingId) {
       setGroups((prev) =>
         prev.map((g) =>
-          g.id === editingId
-            ? { ...g, code: code.trim(), name: name.trim(), size }
-            : g,
+          g.id === editingId ? { ...g, code: code.trim(), name: name.trim(), size } : g,
         ),
       );
     } else {
