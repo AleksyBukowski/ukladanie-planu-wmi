@@ -24,6 +24,7 @@ from app.models import (
     Assignment,
     AvailabilityKind,
     PlanEntry,
+    PlanKind,
     PlanStatus,
     PlanVersion,
     Room,
@@ -73,6 +74,10 @@ class PlanInputError(ValueError):
 
 class PlanStillRunningError(RuntimeError):
     """Nie można usunąć wersji planu, która jest generowana."""
+
+
+class PlanReadOnlyError(RuntimeError):
+    """Zapisanej wersji planu nie można zmienić ani usunąć osobno (NFR-05)."""
 
 
 class TeacherNotFoundError(LookupError):
@@ -271,6 +276,11 @@ def _save_solution(db: Session, plan: PlanVersion, solution: Solution) -> None:
     )
     db.commit()
 
+    # FR-15: wynik solvera od razu jako wersja v1 – zawsze jest do czego wrócić po edycji.
+    from app.services.plan_versions import save_generated_version  # noqa: PLC0415 – cykl importów
+
+    save_generated_version(db, plan)
+
 
 def _fail(db: Session, plan: PlanVersion, message: str) -> None:
     plan.status = PlanStatus.FAILED
@@ -287,7 +297,14 @@ def _now() -> datetime:
 
 
 def list_plans(db: Session) -> list[PlanVersion]:
-    return list(db.scalars(select(PlanVersion).order_by(PlanVersion.id.desc())))
+    """Plany robocze od najnowszego; zapisane wersje są pod `/plans/{id}/versions`."""
+    return list(
+        db.scalars(
+            select(PlanVersion)
+            .where(PlanVersion.kind == PlanKind.WORKING)
+            .order_by(PlanVersion.id.desc())
+        )
+    )
 
 
 def get_plan(db: Session, plan_id: int) -> PlanVersion:
@@ -353,6 +370,10 @@ def delete_plan(db: Session, plan_id: int) -> None:
     plan = get_plan(db, plan_id)
     if plan.status in _ACTIVE:
         raise PlanStillRunningError("Nie można usunąć wersji planu w trakcie generowania.")
+    if plan.kind is PlanKind.SNAPSHOT:
+        raise PlanReadOnlyError(
+            "Zapisanej wersji nie można usunąć osobno – usuń plan roboczy razem z jego historią."
+        )
     db.delete(plan)
     db.commit()
 

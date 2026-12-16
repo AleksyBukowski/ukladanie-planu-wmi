@@ -14,6 +14,7 @@ from app.services.plan_generation import (
     PlanGenerationBusyError,
     PlanInputError,
     PlanNotFoundError,
+    PlanReadOnlyError,
     PlanStillRunningError,
     TeacherNotFoundError,
 )
@@ -72,14 +73,17 @@ def get_plan(plan_id: int, db: Session = Depends(get_db)) -> PlanDetail:
 @router.delete(
     "/plans/{plan_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses={**_PLAN_NOT_FOUND, 409: {"description": "Plan jest w trakcie generowania"}},
+    responses={
+        **_PLAN_NOT_FOUND,
+        409: {"description": "Plan jest w trakcie generowania albo to zapisana wersja"},
+    },
 )
 def delete_plan(plan_id: int, db: Session = Depends(get_db)) -> Response:
     try:
         plan_generation.delete_plan(db, plan_id)
     except PlanNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-    except PlanStillRunningError as exc:
+    except (PlanStillRunningError, PlanReadOnlyError) as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

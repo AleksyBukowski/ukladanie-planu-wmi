@@ -12,6 +12,8 @@ from app.api.routes import (
     groups,
     health,
     imports,
+    plan_editing,
+    plan_versions,
     plans,
     rooms,
     teachers,
@@ -22,6 +24,8 @@ api_router = APIRouter()
 api_router.include_router(health.router)
 api_router.include_router(imports.router)
 api_router.include_router(plans.router)
+api_router.include_router(plan_editing.router)
+api_router.include_router(plan_versions.router)
 api_router.include_router(time_slots.router)
 api_router.include_router(rooms.router)
 api_router.include_router(groups.router)
