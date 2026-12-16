@@ -11,12 +11,20 @@ from app.core.config import get_settings
 settings = get_settings()
 
 if settings.is_sqlite:
-    # SQLite w pamięci jest używany tylko w testach lokalnych – jedno współdzielone połączenie.
-    engine = create_engine(
-        settings.database_url,
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+    if ":memory:" in settings.database_url:
+        # Testy: baza w pamięci istnieje tylko w ramach połączenia – wszyscy dzielą jedno.
+        engine = create_engine(
+            settings.database_url,
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+    else:
+        # Plik SQLite (scripts/start-local): każdy wątek dostaje własne połączenie z puli.
+        # Jedno wspólne połączenie dla równoległych żądań psuje wyniki zapytań.
+        engine = create_engine(
+            settings.database_url,
+            connect_args={"check_same_thread": False, "timeout": 30},
+        )
 
     @event.listens_for(engine, "connect")
     def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
