@@ -4,6 +4,7 @@ import { AppLayout } from './layout/AppLayout';
 import { GroupsPage } from './pages/GroupsPage';
 import { ImportPage } from './pages/ImportPage';
 import { PlaceholderPage } from './pages/PlaceholderPage';
+import { PlanBoardPage } from './pages/PlanBoardPage';
 import { PlanGenerationPage } from './pages/PlanGenerationPage';
 import { RoomsPage } from './pages/RoomsPage';
 import { TeachersPage } from './pages/TeachersPage';
@@ -17,14 +18,7 @@ export const router = createBrowserRouter([
       { index: true, element: <Navigate to="/plan" replace /> },
       {
         path: 'plan',
-        element: (
-          <PlaceholderPage
-            eyebrow="Plan grupy"
-            title="Plan tygodniowy"
-            description="Siatka tygodniowa w widoku grupy, prowadzącego i sali, z przeciąganiem zajęć i podglądem kolizji."
-            requirements="FR-12, FR-13, FR-14"
-          />
-        ),
+        element: <PlanBoardPage />,
       },
       {
         path: 'generowanie',
