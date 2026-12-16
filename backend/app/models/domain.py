@@ -178,3 +178,7 @@ class Assignment(Base):
         secondary="assignment_groups",
         back_populates="assignments",
     )
+
+    @property
+    def group_ids(self) -> list[int]:
+        return sorted(group.id for group in self.groups)
