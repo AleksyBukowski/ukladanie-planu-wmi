@@ -1,0 +1,28 @@
+.print-only {
+  display: none;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .public-desktop-grid {
+    display: block !important;
+    overflow: visible !important;
+  }
+
+  .public-mobile-agenda {
+    display: none !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

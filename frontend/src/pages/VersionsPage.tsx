@@ -19,6 +19,8 @@ import {
   IconEye,
   IconInfoCircle,
   IconRestore,
+  IconWorld,
+  IconWorldOff,
 } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -28,8 +30,12 @@ import {
   formatDateTime,
   getPlans,
   getPlanVersions,
+  getPublishedStatus,
+  publishPlan,
   type PlanSummary,
   type PlanVersionInfo,
+  type PublishedPlanInfo,
+  unpublishPlan,
 } from '../api/client';
 import { RestoreVersionModal, SaveVersionModal } from '../components/plan/VersionModals';
 
@@ -42,6 +48,8 @@ export function VersionsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
   const [restoring, setRestoring] = useState<PlanVersionInfo | null>(null);
+  const [published, setPublished] = useState<PublishedPlanInfo | null>(null);
+  const [publishingId, setPublishingId] = useState<number | null>(null);
 
   const completed = useMemo(
     () => (plans ?? []).filter((plan) => plan.status === 'completed'),
@@ -65,9 +73,18 @@ export function VersionsPage() {
       .catch((err) => setError(describeApiError(err)));
   }, [planId]);
 
+  const loadPublished = useCallback(
+    () =>
+      getPublishedStatus()
+        .then(setPublished)
+        .catch(() => setPublished(null)),
+    [],
+  );
+
   useEffect(() => {
     loadPlans();
-  }, [loadPlans]);
+    loadPublished();
+  }, [loadPlans, loadPublished]);
 
   useEffect(() => {
     setVersions(null);
@@ -77,6 +94,32 @@ export function VersionsPage() {
   const refresh = () => {
     loadPlans();
     loadVersions();
+    loadPublished();
+  };
+
+  const handlePublish = async (version: PlanVersionInfo) => {
+    setPublishingId(version.id);
+    setError(null);
+    try {
+      const info = await publishPlan(version.id);
+      setPublished(info);
+      setNotice(`Wersja v${version.version_number} została opublikowana w widoku publicznym.`);
+    } catch (err) {
+      setError(describeApiError(err));
+    } finally {
+      setPublishingId(null);
+    }
+  };
+
+  const handleUnpublish = async () => {
+    setError(null);
+    try {
+      await unpublishPlan();
+      setPublished(null);
+      setNotice('Wycofano publikację planu.');
+    } catch (err) {
+      setError(describeApiError(err));
+    }
   };
 
   if (plans !== null && completed.length === 0) {
@@ -154,6 +197,39 @@ export function VersionsPage() {
         </Alert>
       )}
 
+      {published && (
+        <Alert
+          color="teal"
+          variant="light"
+          icon={<IconWorld />}
+          title={
+            published.version_number !== null
+              ? `Opublikowana wersja: ${published.plan_name} (v${published.version_number})`
+              : `Opublikowany plan: ${published.plan_name}`
+          }
+        >
+          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+            <Text size="sm">
+              Opublikowano {formatDateTime(published.published_at)}. Studenci mogą przeglądać plan
+              pod adresem{' '}
+              <Anchor component={Link} to="/publiczny" fw={600}>
+                /publiczny
+              </Anchor>
+              .
+            </Text>
+            <Button
+              size="xs"
+              variant="subtle"
+              color="gray"
+              leftSection={<IconWorldOff size={14} />}
+              onClick={handleUnpublish}
+            >
+              Wycofaj publikację
+            </Button>
+          </Group>
+        </Alert>
+      )}
+
       {versions === null && !error && (
         <Group gap="xs">
           <Loader size="sm" />
@@ -170,7 +246,7 @@ export function VersionsPage() {
                 <Table.Th>Opis</Table.Th>
                 <Table.Th w={150}>Zapisano</Table.Th>
                 <Table.Th w={150}>Zajęcia</Table.Th>
-                <Table.Th w={230} />
+                <Table.Th w={320} />
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -186,7 +262,14 @@ export function VersionsPage() {
               {versions.map((version) => (
                 <Table.Tr key={version.id}>
                   <Table.Td>
-                    <Badge variant="light">v{version.version_number}</Badge>
+                    <Group gap={6}>
+                      <Badge variant="light">v{version.version_number}</Badge>
+                      {published?.plan_id === version.id && (
+                        <Badge color="teal" variant="filled" leftSection={<IconWorld size={12} />}>
+                          Opublikowany
+                        </Badge>
+                      )}
+                    </Group>
                   </Table.Td>
                   <Table.Td>
                     <Text size="sm">{version.description}</Text>
@@ -224,6 +307,17 @@ export function VersionsPage() {
                         onClick={() => setRestoring(version)}
                       >
                         Przywróć
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant={published?.plan_id === version.id ? 'light' : 'filled'}
+                        color="teal"
+                        leftSection={<IconWorld size={14} />}
+                        disabled={published?.plan_id === version.id}
+                        loading={publishingId === version.id}
+                        onClick={() => handlePublish(version)}
+                      >
+                        {published?.plan_id === version.id ? 'Opublikowano' : 'Opublikuj'}
                       </Button>
                     </Group>
                   </Table.Td>

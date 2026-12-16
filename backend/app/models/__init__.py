@@ -22,6 +22,7 @@ from app.models.planning import (
     PlanKind,
     PlanStatus,
     PlanVersion,
+    PublishedPlan,
     TeacherAvailability,
 )
 
@@ -35,6 +36,7 @@ __all__ = [
     "PlanKind",
     "PlanStatus",
     "PlanVersion",
+    "PublishedPlan",
     "Room",
     "RoomType",
     "StudentGroup",
