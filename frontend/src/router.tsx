@@ -9,6 +9,7 @@ import { PlanGenerationPage } from './pages/PlanGenerationPage';
 import { RoomsPage } from './pages/RoomsPage';
 import { TeachersPage } from './pages/TeachersPage';
 import { TimeSlotPage } from './pages/TimeSlotPage';
+import { VersionsPage } from './pages/VersionsPage';
 
 export const router = createBrowserRouter([
   {
@@ -26,14 +27,7 @@ export const router = createBrowserRouter([
       },
       {
         path: 'wersje',
-        element: (
-          <PlaceholderPage
-            eyebrow="Historia"
-            title="Wersje planu"
-            description="Zapisane wersje planu z opisem; przywracanie wcześniejszej wersji."
-            requirements="FR-15"
-          />
-        ),
+        element: <VersionsPage />,
       },
       {
         path: 'grupy',

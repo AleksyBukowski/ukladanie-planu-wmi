@@ -5,7 +5,7 @@ from datetime import UTC, datetime, time
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import get_settings
-from app.models import AvailabilityKind, ClassType, PlanStatus, RoomType
+from app.models import AvailabilityKind, ClassType, PlanKind, PlanStatus, RoomType
 
 
 class PlanGenerateRequest(BaseModel):
@@ -54,6 +54,15 @@ class PlanRead(BaseModel):
     unscheduled_count: int = Field(description="Liczba nieprzydzielonych jednostek zajęć.")
     student_gaps: int = Field(description="Łączna liczba okienek w planach grup.")
     undesired_slots: int = Field(description="Zajęcia w niepreferowanych blokach prowadzących.")
+    kind: PlanKind = Field(
+        description="`working` – plan roboczy (edytowalny), `snapshot` – zapisana wersja (FR-15)."
+    )
+    source_plan_id: int | None = Field(description="Zapisana wersja: id planu roboczego.")
+    version_number: int | None = Field(description="Zapisana wersja: numer (v1, v2…).")
+    description: str = Field(description="Zapisana wersja: opis podany przy zapisie.")
+    has_unsaved_changes: bool = Field(
+        description="Plan roboczy: zmiany od ostatniego zapisu lub przywrócenia wersji."
+    )
 
     @field_validator("created_at", "started_at", "finished_at")
     @classmethod

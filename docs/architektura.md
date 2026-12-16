@@ -40,6 +40,7 @@ erDiagram
     TEACHER ||--o{ TEACHER_AVAILABILITY : "zgłasza"
     TIME_SLOT ||--o{ TEACHER_AVAILABILITY : "dotyczy"
     PLAN_VERSION ||--o{ PLAN_ENTRY : "zawiera"
+    PLAN_VERSION |o--o{ PLAN_VERSION : "zapisane wersje (source_plan_id)"
     ASSIGNMENT ||--o{ PLAN_ENTRY : "jednostka zajęć"
     TIME_SLOT |o--o{ PLAN_ENTRY : "termin"
     ROOM |o--o{ PLAN_ENTRY : "sala"
@@ -102,6 +103,12 @@ erDiagram
         int scheduled_count
         int unscheduled_count
         int student_gaps
+        enum kind "working | snapshot"
+        int source_plan_id FK "snapshot → plan roboczy"
+        int version_number "v1, v2…"
+        string description "opis wersji"
+        bool sealed "true = niemodyfikowalna"
+        bool has_unsaved_changes
     }
     PLAN_ENTRY {
         int id PK
@@ -121,5 +128,12 @@ przydziałami zajęć do terminów i sal (FR-11) dodano w SCRUM-8 – opis w
 [`model-optymalizacyjny.md`](model-optymalizacyjny.md). Przydziały odwołują się do danych
 wejściowych z `ON DELETE CASCADE`, więc zmiana danych lub siatki wymaga ponownego generowania.
 
-Do dodania w kolejnych zadaniach: użytkownicy i role (FR-01, FR-02), ręczna korekta planu i
-przywracanie wersji (FR-12–FR-15), uwagi recenzentów (FR-16).
+**Ręczna edycja i wersje planu (US-05, US-07).** Wynik solvera to *plan roboczy*
+(`kind = working`), który planista poprawia w siatce (`/api/plans/{id}/board`, sprawdzanie
+kolizji i przenoszenie zajęć). *Zapisana wersja* (`kind = snapshot`) to kopia przydziałów planu
+roboczego z numerem, opisem i czasem zapisu; v1 powstaje automatycznie po wygenerowaniu.
+Po zapisie wersja jest pieczętowana (`sealed`), a triggery w bazie (SQLite i PostgreSQL)
+blokują każdą zmianę jej danych (NFR-05). Przywrócenie kopiuje przydziały wersji do planu
+roboczego. Kod: `services/plan_editing.py`, `services/plan_versions.py`.
+
+Do dodania w kolejnych zadaniach: użytkownicy i role (FR-01, FR-02), uwagi recenzentów (FR-16).

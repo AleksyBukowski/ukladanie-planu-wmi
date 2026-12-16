@@ -11,6 +11,7 @@ import {
   Alert,
   Anchor,
   Badge,
+  Button,
   Group,
   Loader,
   Paper,
@@ -21,7 +22,15 @@ import {
   Text,
   Title,
 } from '@mantine/core';
-import { IconAlertCircle, IconCheck, IconInfoCircle } from '@tabler/icons-react';
+import {
+  IconAlertCircle,
+  IconCheck,
+  IconDeviceFloppy,
+  IconEye,
+  IconHistory,
+  IconInfoCircle,
+  IconRestore,
+} from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
@@ -35,6 +44,7 @@ import {
   moveEntry,
   type PlanBoard,
   type PlanSummary,
+  type PlanVersionInfo,
 } from '../api/client';
 import { ClassCard, DraggableClassCard } from '../components/plan/ClassCard';
 import { MoveDrawer, type MoveTarget } from '../components/plan/MoveDrawer';
@@ -45,6 +55,7 @@ import {
   slotLabel,
   type ViewKind,
 } from '../components/plan/planUtils';
+import { RestoreVersionModal, SaveVersionModal } from '../components/plan/VersionModals';
 import { WeekGrid } from '../components/plan/WeekGrid';
 
 type Notice = { kind: 'success' | 'error'; message: string };
@@ -74,6 +85,8 @@ export function PlanBoardPage() {
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [movedEntryId, setMovedEntryId] = useState<number | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState<PlanVersionInfo | null>(null);
 
   const sensors = useSensors(
     // Przeciąganie zaczyna się po przesunięciu o 6 px – zwykłe kliknięcie otwiera panel edycji.
@@ -86,11 +99,13 @@ export function PlanBoardPage() {
   );
   const planId = Number(searchParams.get('plan')) || completedPlans[0]?.id || null;
 
-  useEffect(() => {
+  const loadPlans = useCallback(() => {
     getPlans()
       .then(setPlans)
       .catch((error) => setLoadError(describeApiError(error)));
   }, []);
+
+  useEffect(loadPlans, [loadPlans]);
 
   useEffect(() => {
     if (planId === null) return;
@@ -138,6 +153,26 @@ export function PlanBoardPage() {
     };
   }, [board, entityId, view]);
 
+  // Podgląd zapisanej wersji (FR-15) – tylko do odczytu; plan roboczy to jej źródło.
+  const readOnly = board?.plan.kind === 'snapshot';
+  const workingPlan: PlanSummary | null = !board
+    ? null
+    : readOnly
+      ? (completedPlans.find((p) => p.id === board.plan.source_plan_id) ?? null)
+      : board.plan;
+  const snapshotInfo: PlanVersionInfo | null =
+    board && readOnly
+      ? {
+          id: board.plan.id,
+          source_plan_id: board.plan.source_plan_id ?? 0,
+          version_number: board.plan.version_number ?? 0,
+          description: board.plan.description,
+          created_at: board.plan.created_at,
+          scheduled_count: board.plan.scheduled_count,
+          unscheduled_count: board.plan.unscheduled_count,
+        }
+      : null;
+
   const conflictEntryIds = useMemo(
     () => new Set(conflicts.flatMap((conflict) => conflict.entry_ids)),
     [conflicts],
@@ -150,13 +185,14 @@ export function PlanBoardPage() {
       const placedNow = previous?.time_slot_id === null && moved.time_slot_id !== null;
       return {
         ...current,
-        plan: placedNow
-          ? {
-              ...current.plan,
-              scheduled_count: current.plan.scheduled_count + 1,
-              unscheduled_count: Math.max(current.plan.unscheduled_count - 1, 0),
-            }
-          : current.plan,
+        plan: {
+          ...current.plan,
+          has_unsaved_changes: true,
+          ...(placedNow && {
+            scheduled_count: current.plan.scheduled_count + 1,
+            unscheduled_count: Math.max(current.plan.unscheduled_count - 1, 0),
+          }),
+        },
         entries: current.entries.map((e) => (e.id === moved.id ? moved : e)),
       };
     });
@@ -265,6 +301,31 @@ export function PlanBoardPage() {
             >
               Nieprzydzielone: {board.plan.unscheduled_count}
             </Badge>
+            {!readOnly && (
+              <>
+                <Badge
+                  variant="light"
+                  color={board.plan.has_unsaved_changes ? 'orange' : 'green'}
+                  size="lg"
+                >
+                  {board.plan.has_unsaved_changes ? 'Niezapisane zmiany' : 'Zapisano'}
+                </Badge>
+                <Button
+                  variant="default"
+                  component={Link}
+                  to={`/wersje?plan=${board.plan.id}`}
+                  leftSection={<IconHistory size={16} />}
+                >
+                  Historia wersji
+                </Button>
+                <Button
+                  leftSection={<IconDeviceFloppy size={16} />}
+                  onClick={() => setSaveOpen(true)}
+                >
+                  Zapisz wersję
+                </Button>
+              </>
+            )}
           </Group>
         )}
       </Group>
@@ -274,7 +335,7 @@ export function PlanBoardPage() {
           <Select
             label="Wersja planu"
             data={completedPlans.map((plan) => ({ value: String(plan.id), label: plan.name }))}
-            value={planId !== null ? String(planId) : null}
+            value={workingPlan ? String(workingPlan.id) : planId !== null ? String(planId) : null}
             onChange={(value) => value && setSearchParams({ plan: value })}
             allowDeselect={false}
           />
@@ -306,6 +367,45 @@ export function PlanBoardPage() {
           />
         </SimpleGrid>
       </Paper>
+
+      {snapshotInfo && (
+        <Alert
+          color="blue"
+          icon={<IconEye />}
+          title={`Podgląd zapisanej wersji v${snapshotInfo.version_number} – tylko do odczytu`}
+        >
+          <Group justify="space-between" align="flex-end">
+            <Text size="sm">
+              „{snapshotInfo.description}” · zapisano{' '}
+              {new Date(snapshotInfo.created_at).toLocaleString('pl-PL', {
+                dateStyle: 'short',
+                timeStyle: 'short',
+              })}
+              . Zapisanej wersji nie można zmieniać – przywróć ją, aby kontynuować edycję.
+            </Text>
+            <Group gap="xs">
+              {workingPlan && (
+                <Button
+                  size="xs"
+                  variant="default"
+                  onClick={() => setSearchParams({ plan: String(workingPlan.id) })}
+                >
+                  Wróć do planu roboczego
+                </Button>
+              )}
+              <Button
+                size="xs"
+                color="orange"
+                leftSection={<IconRestore size={14} />}
+                disabled={!workingPlan}
+                onClick={() => setRestoreTarget(snapshotInfo)}
+              >
+                Przywróć tę wersję
+              </Button>
+            </Group>
+          </Group>
+        </Alert>
+      )}
 
       {loadError && (
         <Alert color="red" icon={<IconAlertCircle />} title="Nie udało się wczytać planu">
@@ -348,11 +448,13 @@ export function PlanBoardPage() {
           onDragEnd={handleDragEnd}
           onDragCancel={() => setActiveEntryId(null)}
         >
-          <Text size="xs" c="dimmed">
-            Przeciągnij zajęcia do innego bloku, aby je przenieść – kolizje są sprawdzane od razu.
-            Kliknij zajęcia, aby wybrać termin i wolną salę z listy.
-            {dropping && ' Sprawdzanie…'}
-          </Text>
+          {!readOnly && (
+            <Text size="xs" c="dimmed">
+              Przeciągnij zajęcia do innego bloku, aby je przenieść – kolizje są sprawdzane od razu.
+              Kliknij zajęcia, aby wybrać termin i wolną salę z listy.
+              {dropping && ' Sprawdzanie…'}
+            </Text>
+          )}
 
           <div style={{ overflowX: 'auto' }}>
             <WeekGrid
@@ -362,6 +464,7 @@ export function PlanBoardPage() {
               movedEntryId={movedEntryId}
               conflictEntryIds={conflictEntryIds}
               onOpen={openEditor}
+              readOnly={readOnly}
             />
           </div>
 
@@ -398,7 +501,7 @@ export function PlanBoardPage() {
               <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="xs">
                 {visible.unscheduled.map((entry) => (
                   <Stack key={entry.id} gap={2}>
-                    <DraggableClassCard entry={entry} onOpen={openEditor} />
+                    <DraggableClassCard entry={entry} onOpen={openEditor} readOnly={readOnly} />
                     {entry.reason && (
                       <Text size="xs" c="dimmed" lineClamp={2}>
                         {entry.reason}
@@ -430,7 +533,50 @@ export function PlanBoardPage() {
         </DndContext>
       )}
 
-      {board && (
+      {workingPlan && (
+        <>
+          <SaveVersionModal
+            plan={workingPlan}
+            opened={saveOpen}
+            onClose={() => setSaveOpen(false)}
+            onSaved={(version) => {
+              setSaveOpen(false);
+              setBoard((current) =>
+                current
+                  ? { ...current, plan: { ...current.plan, has_unsaved_changes: false } }
+                  : current,
+              );
+              setNotice({
+                kind: 'success',
+                message: `Zapisano wersję v${version.version_number}: „${version.description}”.`,
+              });
+              loadPlans();
+            }}
+          />
+          <RestoreVersionModal
+            key={restoreTarget?.id ?? 0}
+            plan={workingPlan}
+            version={restoreTarget}
+            onClose={() => setRestoreTarget(null)}
+            onRestored={(restored, savedBefore) => {
+              const number = restoreTarget?.version_number;
+              setRestoreTarget(null);
+              setNotice({
+                kind: 'success',
+                message:
+                  `Przywrócono wersję v${number} jako plan roboczy` +
+                  (savedBefore
+                    ? ` (wcześniejszy stan zapisano jako v${savedBefore.version_number}).`
+                    : '.'),
+              });
+              loadPlans();
+              setSearchParams({ plan: String(restored.id) });
+            }}
+          />
+        </>
+      )}
+
+      {board && !readOnly && (
         <MoveDrawer
           key={drawerKey}
           board={board}

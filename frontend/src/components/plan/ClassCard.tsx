@@ -75,14 +75,20 @@ interface DraggableClassCardProps {
   roomCode?: string;
   highlight?: 'moved' | 'conflict';
   onOpen: (entry: BoardEntry) => void;
+  /** Podgląd zapisanej wersji – bez przeciągania i edycji. */
+  readOnly?: boolean;
 }
 
 /** Karta przeciągana (dnd-kit); kliknięcie bez przeciągania otwiera panel edycji. */
-export function DraggableClassCard({ entry, onOpen, ...props }: DraggableClassCardProps) {
+export function DraggableClassCard({ entry, onOpen, readOnly, ...props }: DraggableClassCardProps) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `entry-${entry.id}`,
     data: { entryId: entry.id },
+    disabled: readOnly,
   });
+  if (readOnly) {
+    return <ClassCard entry={entry} style={{ cursor: 'default' }} {...props} />;
+  }
   return (
     <ClassCard
       ref={setNodeRef}

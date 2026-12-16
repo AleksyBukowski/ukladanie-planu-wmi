@@ -164,7 +164,17 @@ export interface PlanSummary {
   unscheduled_count: number;
   student_gaps: number;
   undesired_slots: number;
+  /** `working` – plan roboczy (edytowalny), `snapshot` – zapisana wersja (tylko do odczytu). */
+  kind: PlanKind;
+  /** Zapisana wersja: id planu roboczego, z którego powstała. */
+  source_plan_id: number | null;
+  version_number: number | null;
+  description: string;
+  /** Plan roboczy: zmiany od ostatniego zapisu lub przywrócenia wersji. */
+  has_unsaved_changes: boolean;
 }
+
+export type PlanKind = 'working' | 'snapshot';
 
 export interface ClassInfo {
   assignment_id: number;
@@ -324,3 +334,34 @@ export function getMoveConflicts(error: unknown): Conflict[] | null {
   }
   return null;
 }
+
+// --- Wersje planu (FR-15) -------------------------------------------------------------------
+
+export interface PlanVersionInfo {
+  /** Id wersji – można je otworzyć w siatce (`/plan?plan=<id>`, podgląd tylko do odczytu). */
+  id: number;
+  source_plan_id: number;
+  version_number: number;
+  description: string;
+  /** Znacznik czasu zapisu (ISO). */
+  created_at: string;
+  scheduled_count: number;
+  unscheduled_count: number;
+}
+
+export const getPlanVersions = (planId: number) =>
+  apiFetch<PlanVersionInfo[]>(`/plans/${planId}/versions`);
+
+/** Zapisuje aktualny stan planu roboczego jako niemodyfikowalną wersję z opisem. */
+export const savePlanVersion = (planId: number, description: string) =>
+  apiFetch<PlanVersionInfo>(`/plans/${planId}/versions`, {
+    method: 'POST',
+    body: JSON.stringify({ description }),
+  });
+
+/** Przywraca wersję jako plan roboczy – niezapisane zmiany planu roboczego przepadają. */
+export const restorePlanVersion = (planId: number, versionId: number) =>
+  apiFetch<PlanSummary>(`/plans/${planId}/versions/${versionId}/restore`, { method: 'POST' });
+
+export const formatDateTime = (iso: string) =>
+  new Date(iso).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short' });

@@ -1,8 +1,8 @@
 """Ręczna edycja planu w siatce tygodniowej (FR-12, FR-13, FR-14).
 
 TODO(FR-01/FR-02): po dodaniu logowania przenoszenie zajęć ograniczyć do roli planisty.
-TODO(FR-15): zmiany trafiają bezpośrednio do edytowanej wersji planu; zapisywanie zmian jako
-nowej wersji z opisem należy do zadania o wersjach planu.
+FR-15: zmiany trafiają do planu roboczego (`has_unsaved_changes`); zapis jako niemodyfikowalnej
+wersji i przywracanie – `plan_versions`.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status

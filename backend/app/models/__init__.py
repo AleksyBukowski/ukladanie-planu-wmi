@@ -19,6 +19,7 @@ from app.models.domain import (
 from app.models.planning import (
     AvailabilityKind,
     PlanEntry,
+    PlanKind,
     PlanStatus,
     PlanVersion,
     TeacherAvailability,
@@ -31,6 +32,7 @@ __all__ = [
     "ClassType",
     "Course",
     "PlanEntry",
+    "PlanKind",
     "PlanStatus",
     "PlanVersion",
     "Room",

@@ -2,7 +2,9 @@
 
 - `TeacherAvailability` – blok siatki, w którym prowadzący nie może prowadzić zajęć
   (ograniczenie twarde, FR-08) albo woli ich nie prowadzić (ograniczenie miękkie, FR-10).
-- `PlanVersion` – jedno uruchomienie solvera (FR-11) z wynikiem i statystykami.
+- `PlanVersion` – plan roboczy (`kind = working`): wynik jednego uruchomienia solvera (FR-11),
+  edytowany ręcznie w siatce (FR-13), albo zapisana wersja (`kind = snapshot`, FR-15):
+  zamrożona kopia planu roboczego z numerem, opisem i czasem zapisu.
 - `PlanEntry` – jedna jednostka zajęć (jeden blok z `Assignment.units_per_week`): przydzielona
   do terminu i sali albo nieprzydzielona (`time_slot_id` i `room_id` puste, `reason` opisuje
   przyczynę).
@@ -10,12 +12,17 @@
 Przydziały odwołują się do danych wejściowych kluczami obcymi z `ON DELETE CASCADE` –
 zmiana danych wejściowych lub siatki godzin usuwa zależne przydziały, więc po takiej zmianie
 plan trzeba wygenerować ponownie.
+
+Niemodyfikowalność zapisanych wersji (NFR-05) wymuszają triggery w bazie (`_SEALED_TRIGGERS`):
+po zapieczętowaniu (`sealed = true`) nie da się zmienić ani wersji, ani jej przydziałów, ani
+dodać nowych przydziałów – także zapytaniem SQL z pominięciem aplikacji. Usuwanie jest dozwolone
+(usunięcie planu roboczego razem z historią albo kaskada po zmianie danych wejściowych).
 """
 
 import enum
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import DDL, DateTime, Enum, ForeignKey, String, UniqueConstraint, event, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -39,6 +46,13 @@ class PlanStatus(enum.StrEnum):
     RUNNING = "running"  # solver pracuje
     COMPLETED = "completed"  # zakończone – plan zapisany (może zawierać zajęcia nieprzydzielone)
     FAILED = "failed"  # błąd lub brak rozwiązania – `message` opisuje przyczynę
+
+
+class PlanKind(enum.StrEnum):
+    """Rodzaj wersji planu."""
+
+    WORKING = "working"  # plan roboczy – wynik solvera, edytowany w siatce
+    SNAPSHOT = "snapshot"  # zapisana wersja planu roboczego – tylko do odczytu (NFR-05)
 
 
 class TeacherAvailability(Base):
@@ -76,6 +90,19 @@ class PlanVersion(Base):
     student_gaps: Mapped[int] = mapped_column(default=0)
     undesired_slots: Mapped[int] = mapped_column(default=0)
 
+    # Wersje planu (FR-15)
+    kind: Mapped[PlanKind] = mapped_column(_enum(PlanKind), default=PlanKind.WORKING)
+    # Zapisana wersja → plan roboczy, z którego powstała (usunięcie planu usuwa jego historię).
+    source_plan_id: Mapped[int | None] = mapped_column(
+        ForeignKey("plan_versions.id", ondelete="CASCADE")
+    )
+    version_number: Mapped[int | None]  # v1, v2… w obrębie planu roboczego
+    description: Mapped[str] = mapped_column(String(1000), default="")
+    # Zapieczętowana wersja jest niemodyfikowalna (triggery poniżej).
+    sealed: Mapped[bool] = mapped_column(default=False)
+    # Plan roboczy: czy ma zmiany od ostatniego zapisu lub przywrócenia wersji.
+    has_unsaved_changes: Mapped[bool] = mapped_column(default=False)
+
     entries: Mapped[list["PlanEntry"]] = relationship(
         back_populates="plan", cascade="all, delete-orphan", passive_deletes=True
     )
@@ -100,3 +127,65 @@ class PlanEntry(Base):
     reason: Mapped[str] = mapped_column(String(300), default="")
 
     plan: Mapped[PlanVersion] = relationship(back_populates="entries")
+
+
+# --- Niemodyfikowalność zapisanych wersji (NFR-05) ----------------------------------------------
+
+_READONLY_MESSAGE = "Zapisana wersja planu jest niemodyfikowalna (NFR-05)."
+
+_SEALED_TRIGGERS: dict[str, list[str]] = {
+    "sqlite": [
+        f"""
+        CREATE TRIGGER plan_versions_sealed_no_update BEFORE UPDATE ON plan_versions
+        WHEN OLD.sealed
+        BEGIN SELECT RAISE(ABORT, '{_READONLY_MESSAGE}'); END
+        """,
+        f"""
+        CREATE TRIGGER plan_entries_sealed_no_update BEFORE UPDATE ON plan_entries
+        WHEN (SELECT sealed FROM plan_versions WHERE id = OLD.plan_id)
+        BEGIN SELECT RAISE(ABORT, '{_READONLY_MESSAGE}'); END
+        """,
+        f"""
+        CREATE TRIGGER plan_entries_sealed_no_insert BEFORE INSERT ON plan_entries
+        WHEN (SELECT sealed FROM plan_versions WHERE id = NEW.plan_id)
+        BEGIN SELECT RAISE(ABORT, '{_READONLY_MESSAGE}'); END
+        """,
+    ],
+    "postgresql": [
+        f"""
+        CREATE OR REPLACE FUNCTION plan_sealed_readonly() RETURNS trigger AS $body$
+        BEGIN
+            IF TG_TABLE_NAME = 'plan_versions' THEN
+                IF OLD.sealed THEN RAISE EXCEPTION '{_READONLY_MESSAGE}'; END IF;
+                RETURN NEW;
+            END IF;
+            IF EXISTS (
+                SELECT 1 FROM plan_versions
+                WHERE sealed
+                  AND id = CASE WHEN TG_OP = 'INSERT' THEN NEW.plan_id ELSE OLD.plan_id END
+            ) THEN
+                RAISE EXCEPTION '{_READONLY_MESSAGE}';
+            END IF;
+            RETURN NEW;
+        END;
+        $body$ LANGUAGE plpgsql
+        """,
+        """
+        CREATE TRIGGER plan_versions_sealed_no_update BEFORE UPDATE ON plan_versions
+        FOR EACH ROW EXECUTE FUNCTION plan_sealed_readonly()
+        """,
+        """
+        CREATE TRIGGER plan_entries_sealed_readonly BEFORE INSERT OR UPDATE ON plan_entries
+        FOR EACH ROW EXECUTE FUNCTION plan_sealed_readonly()
+        """,
+    ],
+}
+
+# Triggery powstają razem z tabelą `plan_entries` (po `plan_versions`, od której zależą).
+for _dialect, _statements in _SEALED_TRIGGERS.items():
+    for _statement in _statements:
+        event.listen(
+            PlanEntry.__table__,
+            "after_create",
+            DDL(_statement).execute_if(dialect=_dialect),
+        )

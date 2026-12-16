@@ -24,6 +24,7 @@ from app.models import (
     AvailabilityKind,
     ClassType,
     PlanEntry,
+    PlanKind,
     PlanStatus,
     PlanVersion,
     Room,
@@ -153,6 +154,7 @@ def move_entry(db: Session, plan_id: int, entry_id: int, request: MoveRequest) -
     if was_unscheduled:
         plan.scheduled_count += 1
         plan.unscheduled_count = max(plan.unscheduled_count - 1, 0)
+    plan.has_unsaved_changes = True  # FR-15: zmiana od ostatniej zapisanej wersji
     try:
         db.commit()
     except IntegrityError as exc:
@@ -197,6 +199,11 @@ def _load_entries(db: Session, plan_id: int) -> list[tuple[PlanEntry, Assignment
 
 def _build_context(db: Session, plan_id: int, entry_id: int, request: MoveRequest) -> _Context:
     plan = _get_plan(db, plan_id)
+    if plan.kind is PlanKind.SNAPSHOT:
+        raise PlanNotEditableError(
+            "To zapisana wersja planu – jest tylko do odczytu (NFR-05). Przywróć ją do planu "
+            "roboczego, aby wprowadzać zmiany."
+        )
     if plan.status is not PlanStatus.COMPLETED:
         raise PlanNotEditableError(
             "Tę wersję planu można edytować dopiero po zakończeniu generowania."

@@ -14,6 +14,7 @@ interface WeekGridProps {
   movedEntryId: number | null;
   conflictEntryIds: Set<number>;
   onOpen: (entry: BoardEntry) => void;
+  readOnly?: boolean;
 }
 
 const TIME_COLUMN = 76;
@@ -87,6 +88,7 @@ export function WeekGrid(props: WeekGridProps) {
                           movedEntryId={props.movedEntryId}
                           conflictEntryIds={props.conflictEntryIds}
                           onOpen={props.onOpen}
+                          readOnly={props.readOnly}
                         />
                       ))}
                     </Stack>
@@ -134,6 +136,7 @@ function SlotDropZone({
   movedEntryId,
   conflictEntryIds,
   onOpen,
+  readOnly,
 }: SlotDropZoneProps) {
   const { setNodeRef, isOver } = useDroppable({ id: `slot-${slot.id}`, data: { slotId: slot.id } });
   return (
@@ -169,6 +172,7 @@ function SlotDropZone({
                   : undefined
             }
             onOpen={onOpen}
+            readOnly={readOnly}
           />
         ))}
       </Stack>
