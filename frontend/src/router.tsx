@@ -3,9 +3,9 @@ import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { AppLayout } from './layout/AppLayout';
 import { GroupsPage } from './pages/GroupsPage';
 import { ImportPage } from './pages/ImportPage';
-import { PlaceholderPage } from './pages/PlaceholderPage';
 import { PlanBoardPage } from './pages/PlanBoardPage';
 import { PlanGenerationPage } from './pages/PlanGenerationPage';
+import { PublicPlanPage } from './pages/PublicPlanPage';
 import { RoomsPage } from './pages/RoomsPage';
 import { TeachersPage } from './pages/TeachersPage';
 import { TimeSlotPage } from './pages/TimeSlotPage';
@@ -49,18 +49,11 @@ export const router = createBrowserRouter([
         path: 'siatka-godzin',
         element: <TimeSlotPage />,
       },
-      {
-        path: 'publiczny',
-        element: (
-          <PlaceholderPage
-            eyebrow="Publikacja"
-            title="Widok publiczny"
-            description="Plan wybranej grupy tylko do odczytu, dostępny bez logowania, z możliwością wydruku."
-            requirements="FR-18"
-          />
-        ),
-      },
       { path: '*', element: <Navigate to="/plan" replace /> },
     ],
+  },
+  {
+    path: '/publiczny',
+    element: <PublicPlanPage />,
   },
 ]);

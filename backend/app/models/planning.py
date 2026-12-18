@@ -129,6 +129,24 @@ class PlanEntry(Base):
     plan: Mapped[PlanVersion] = relationship(back_populates="entries")
 
 
+class PublishedPlan(Base):
+    """Aktualnie opublikowana wersja planu dla widoku publicznego (FR-18).
+
+    Osobna tabela (zamiast flagi na `plan_versions`) pozwala publikować także zapieczętowane
+    wersje (`sealed = true`) bez naruszania triggerów niemodyfikowalności (NFR-05).
+    """
+
+    __tablename__ = "published_plan"
+
+    id: Mapped[int] = mapped_column(primary_key=True, default=1)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("plan_versions.id", ondelete="CASCADE"))
+    published_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    plan: Mapped[PlanVersion] = relationship()
+
+
 # --- Niemodyfikowalność zapisanych wersji (NFR-05) ----------------------------------------------
 
 _READONLY_MESSAGE = "Zapisana wersja planu jest niemodyfikowalna (NFR-05)."
