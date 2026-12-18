@@ -400,5 +400,38 @@ export const savePlanVersion = (planId: number, description: string) =>
 export const restorePlanVersion = (planId: number, versionId: number) =>
   apiFetch<PlanSummary>(`/plans/${planId}/versions/${versionId}/restore`, { method: 'POST' });
 
+// --- Publikacja i widok publiczny (FR-18) ---------------------------------------------------
+
+export interface PublishedPlanInfo {
+  plan_id: number;
+  plan_name: string;
+  kind: PlanKind;
+  version_number: number | null;
+  source_plan_id: number | null;
+  description: string;
+  published_at: string;
+}
+
+export interface PublicPlanBoard {
+  published_at: string;
+  plan_name: string;
+  version_number: number | null;
+  description: string;
+  time_slots: BoardTimeSlot[];
+  rooms: BoardRoom[];
+  groups: BoardGroup[];
+  teachers: BoardTeacher[];
+  entries: BoardEntry[];
+}
+
+export const getPublishedStatus = () => apiFetch<PublishedPlanInfo | null>('/public/status');
+
+export const getPublicPlan = () => apiFetch<PublicPlanBoard>('/public/plan');
+
+export const publishPlan = (planId: number) =>
+  apiFetch<PublishedPlanInfo>(`/plans/${planId}/publish`, { method: 'POST' });
+
+export const unpublishPlan = () => apiFetch<string>('/public/plan', { method: 'DELETE' });
+
 export const formatDateTime = (iso: string) =>
   new Date(iso).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short' });
