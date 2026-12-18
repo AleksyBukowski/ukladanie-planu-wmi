@@ -172,6 +172,54 @@ def move_entry(db: Session, plan_id: int, entry_id: int, request: MoveRequest) -
     return _board_entry(entry, context.assignment)
 
 
+# --- Kontrola całego planu (FR-17) --------------------------------------------------------------
+
+
+def find_plan_conflicts(db: Session, plan_id: int) -> list[Conflict]:
+    """Wszystkie kolizje twarde w planie – te same reguły co przy przenoszeniu zajęć.
+
+    Edycja nie wprowadza kolizji, ale mogą one powstać po zmianie danych wejściowych
+    (np. pojemności sali, siatki godzin albo dostępności prowadzącego).
+    Każda kolidująca para jest zgłaszana raz; `entry_ids` zawiera obie jednostki.
+    """
+    slots = {slot.id: slot for slot in db.scalars(select(TimeSlot))}
+    rooms = {room.id: room for room in db.scalars(select(Room))}
+    unavailable = set(
+        db.execute(
+            select(TeacherAvailability.teacher_id, TeacherAvailability.time_slot_id).where(
+                TeacherAvailability.kind == AvailabilityKind.UNAVAILABLE
+            )
+        ).tuples()
+    )
+    solver_slots = {slot_id: _solver_slot(slot) for slot_id, slot in slots.items()}
+    overlapping = {
+        slot_id: [other_id for other_id, o in solver_slots.items() if slots_conflict(slot, o)]
+        for slot_id, slot in solver_slots.items()
+    }
+
+    conflicts: list[Conflict] = []
+    checked: dict[int, list[tuple[PlanEntry, Assignment]]] = {}  # blok → sprawdzone jednostki
+    for entry, assignment in _load_entries(db, plan_id):
+        if entry.time_slot_id is None or entry.room_id is None:
+            continue
+        slot, room = slots[entry.time_slot_id], rooms[entry.room_id]
+        found = _placement_conflicts(
+            assignment, room, slot, (assignment.teacher_id, slot.id) in unavailable
+        )
+        for slot_id in overlapping[slot.id]:
+            for other, other_assignment in checked.get(slot_id, []):
+                found += _pair_conflicts(assignment, room, other, other_assignment)
+        where = f"{_describe_class(assignment)}, {_describe_slot(slot)}"
+        conflicts += [
+            Conflict(
+                kind=c.kind, message=f"{where}: {c.message}", entry_ids=[entry.id, *c.entry_ids]
+            )
+            for c in found
+        ]
+        checked.setdefault(slot.id, []).append((entry, assignment))
+    return conflicts
+
+
 # --- Szczegóły -----------------------------------------------------------------------------------
 
 
@@ -237,11 +285,28 @@ def _build_context(db: Session, plan_id: int, entry_id: int, request: MoveReques
 
 
 def _find_conflicts(db: Session, ctx: _Context) -> list[Conflict]:
-    assignment, room = ctx.assignment, ctx.target_room
-    group_ids = {group.id for group in assignment.groups}
+    unavailable = db.scalar(
+        select(TeacherAvailability).where(
+            TeacherAvailability.teacher_id == ctx.assignment.teacher_id,
+            TeacherAvailability.time_slot_id == ctx.target_slot.id,
+            TeacherAvailability.kind == AvailabilityKind.UNAVAILABLE,
+        )
+    )
+    conflicts = _placement_conflicts(
+        ctx.assignment, ctx.target_room, ctx.target_slot, unavailable is not None
+    )
+    for other, other_assignment in ctx.others:
+        if other.time_slot_id in ctx.conflicting_slot_ids:
+            conflicts += _pair_conflicts(ctx.assignment, ctx.target_room, other, other_assignment)
+    return conflicts
+
+
+def _placement_conflicts(
+    assignment: Assignment, room: Room, slot: TimeSlot, teacher_unavailable: bool
+) -> list[Conflict]:
+    """Kolizje samego przydziału: typ i pojemność sali, niedostępność prowadzącego."""
     size = sum(group.size for group in assignment.groups)
     conflicts: list[Conflict] = []
-
     if room.room_type != assignment.required_room_type:
         conflicts.append(
             Conflict(
@@ -258,64 +323,60 @@ def _find_conflicts(db: Session, ctx: _Context) -> list[Conflict]:
                 message=f"Sala {room.code} ma {room.capacity} miejsc, a grupa liczy {size} osób.",
             )
         )
-    unavailable = db.scalar(
-        select(TeacherAvailability).where(
-            TeacherAvailability.teacher_id == assignment.teacher_id,
-            TeacherAvailability.time_slot_id == ctx.target_slot.id,
-            TeacherAvailability.kind == AvailabilityKind.UNAVAILABLE,
-        )
-    )
-    if unavailable is not None:
+    if teacher_unavailable:
         conflicts.append(
             Conflict(
                 kind=ConflictKind.TEACHER_UNAVAILABLE,
                 message=f"{_teacher_name(assignment.teacher)} jest niedostępny/a "
-                f"w terminie {_describe_slot(ctx.target_slot)}.",
+                f"w terminie {_describe_slot(slot)}.",
             )
         )
+    return conflicts
 
-    for other, other_assignment in ctx.others:
-        if other.time_slot_id not in ctx.conflicting_slot_ids:
-            continue
-        what = _describe_class(other_assignment)
-        if other.assignment_id == assignment.id:
-            conflicts.append(
-                Conflict(
-                    kind=ConflictKind.SAME_CLASS,
-                    message=f"Inna jednostka tych samych zajęć ({what}) odbywa się już "
-                    "w tym terminie.",
-                    entry_ids=[other.id],
-                )
+
+def _pair_conflicts(
+    assignment: Assignment, room: Room, other: PlanEntry, other_assignment: Assignment
+) -> list[Conflict]:
+    """Kolizje z inną jednostką zajęć, która odbywa się w kolidującym bloku."""
+    what = _describe_class(other_assignment)
+    if other.assignment_id == assignment.id:
+        return [
+            Conflict(
+                kind=ConflictKind.SAME_CLASS,
+                message=f"Inna jednostka tych samych zajęć ({what}) odbywa się już "
+                "w tym terminie.",
+                entry_ids=[other.id],
             )
-            continue
-        if other.room_id == room.id:
-            conflicts.append(
-                Conflict(
-                    kind=ConflictKind.ROOM_OCCUPIED,
-                    message=f"Sala {room.code} jest zajęta: {what}.",
-                    entry_ids=[other.id],
-                )
+        ]
+    conflicts: list[Conflict] = []
+    if other.room_id == room.id:
+        conflicts.append(
+            Conflict(
+                kind=ConflictKind.ROOM_OCCUPIED,
+                message=f"Sala {room.code} jest zajęta: {what}.",
+                entry_ids=[other.id],
             )
-        if other_assignment.teacher_id == assignment.teacher_id:
-            conflicts.append(
-                Conflict(
-                    kind=ConflictKind.TEACHER_BUSY,
-                    message=f"{_teacher_name(assignment.teacher)} prowadzi w tym terminie: "
-                    f"{what}.",
-                    entry_ids=[other.id],
-                )
+        )
+    if other_assignment.teacher_id == assignment.teacher_id:
+        conflicts.append(
+            Conflict(
+                kind=ConflictKind.TEACHER_BUSY,
+                message=f"{_teacher_name(assignment.teacher)} prowadzi w tym terminie: {what}.",
+                entry_ids=[other.id],
             )
-        common = sorted(g.code for g in other_assignment.groups if g.id in group_ids)
-        if common:
-            label = "Grupa" if len(common) == 1 else "Grupy"
-            verb = "ma" if len(common) == 1 else "mają"
-            conflicts.append(
-                Conflict(
-                    kind=ConflictKind.GROUP_BUSY,
-                    message=f"{label} {', '.join(common)} {verb} w tym terminie: {what}.",
-                    entry_ids=[other.id],
-                )
+        )
+    group_ids = {group.id for group in assignment.groups}
+    common = sorted(g.code for g in other_assignment.groups if g.id in group_ids)
+    if common:
+        label = "Grupa" if len(common) == 1 else "Grupy"
+        verb = "ma" if len(common) == 1 else "mają"
+        conflicts.append(
+            Conflict(
+                kind=ConflictKind.GROUP_BUSY,
+                message=f"{label} {', '.join(common)} {verb} w tym terminie: {what}.",
+                entry_ids=[other.id],
             )
+        )
     return conflicts
 
 

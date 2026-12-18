@@ -335,6 +335,43 @@ export function getMoveConflicts(error: unknown): Conflict[] | null {
   return null;
 }
 
+// --- Eksport planu (FR-17) ------------------------------------------------------------------
+
+export type ExportFormat = 'csv' | 'xlsx';
+
+export interface ExportCheck {
+  /** Brak kolizji twardych – eksport jest dostępny. */
+  ok: boolean;
+  conflicts: Conflict[];
+  /** Uwagi, które nie blokują eksportu (np. zajęcia bez terminu). */
+  warnings: string[];
+  scheduled_count: number;
+}
+
+export const checkExport = (planId: number) =>
+  apiFetch<ExportCheck>(`/plans/${planId}/export/check`);
+
+/** Pobiera plik z planem i zapisuje go w przeglądarce; przy kolizjach serwer odpowiada 409. */
+export async function downloadPlan(planId: number, format: ExportFormat): Promise<void> {
+  const response = await fetch(`/api/plans/${planId}/export?format=${format}`);
+  if (!response.ok) {
+    const isJson = response.headers.get('content-type')?.includes('application/json');
+    throw new ApiError(response.status, isJson ? await response.json() : await response.text());
+  }
+  const filename = /filename="([^"]+)"/.exec(
+    response.headers.get('content-disposition') ?? '',
+  )?.[1];
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename ?? `plan-${planId}.${format}`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // Zwolnienie od razu po kliknięciu potrafi przerwać pobieranie w niektórych przeglądarkach.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 // --- Wersje planu (FR-15) -------------------------------------------------------------------
 
 export interface PlanVersionInfo {

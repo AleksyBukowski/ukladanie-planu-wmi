@@ -26,6 +26,7 @@ import {
   IconAlertCircle,
   IconCheck,
   IconDeviceFloppy,
+  IconDownload,
   IconEye,
   IconHistory,
   IconInfoCircle,
@@ -47,6 +48,7 @@ import {
   type PlanVersionInfo,
 } from '../api/client';
 import { ClassCard, DraggableClassCard } from '../components/plan/ClassCard';
+import { ExportPlanModal } from '../components/plan/ExportPlanModal';
 import { MoveDrawer, type MoveTarget } from '../components/plan/MoveDrawer';
 import {
   belongsTo,
@@ -86,6 +88,7 @@ export function PlanBoardPage() {
   const [movedEntryId, setMovedEntryId] = useState<number | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<PlanVersionInfo | null>(null);
 
   const sensors = useSensors(
@@ -301,6 +304,13 @@ export function PlanBoardPage() {
             >
               Nieprzydzielone: {board.plan.unscheduled_count}
             </Badge>
+            <Button
+              variant="default"
+              leftSection={<IconDownload size={16} />}
+              onClick={() => setExportOpen(true)}
+            >
+              Eksportuj
+            </Button>
             {!readOnly && (
               <>
                 <Badge
@@ -574,6 +584,14 @@ export function PlanBoardPage() {
             }}
           />
         </>
+      )}
+
+      {board && (
+        <ExportPlanModal
+          plan={board.plan}
+          opened={exportOpen}
+          onClose={() => setExportOpen(false)}
+        />
       )}
 
       {board && !readOnly && (

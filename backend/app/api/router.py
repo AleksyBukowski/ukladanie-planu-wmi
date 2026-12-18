@@ -13,6 +13,7 @@ from app.api.routes import (
     health,
     imports,
     plan_editing,
+    plan_export,
     plan_versions,
     plans,
     rooms,
@@ -25,6 +26,7 @@ api_router.include_router(health.router)
 api_router.include_router(imports.router)
 api_router.include_router(plans.router)
 api_router.include_router(plan_editing.router)
+api_router.include_router(plan_export.router)
 api_router.include_router(plan_versions.router)
 api_router.include_router(time_slots.router)
 api_router.include_router(rooms.router)
