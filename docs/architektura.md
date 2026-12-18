@@ -136,4 +136,11 @@ Po zapisie wersja jest pieczętowana (`sealed`), a triggery w bazie (SQLite i Po
 blokują każdą zmianę jej danych (NFR-05). Przywrócenie kopiuje przydziały wersji do planu
 roboczego. Kod: `services/plan_editing.py`, `services/plan_versions.py`.
 
+**Eksport planu (US-09, FR-17).** `GET /api/plans/{id}/export?format=csv|xlsx` zwraca plik z planem
+roboczym albo zapisaną wersją. Przed każdym eksportem cały plan jest sprawdzany tymi samymi
+regułami co ręczna edycja (`find_plan_conflicts`); przy co najmniej jednej kolizji twardej
+odpowiedzią jest `409` z listą kolizji. `GET /api/plans/{id}/export/check` zwraca sam wynik
+kontroli. Format plików: [`format-eksportu.md`](format-eksportu.md).
+Kod: `services/plan_export.py`.
+
 Do dodania w kolejnych zadaniach: użytkownicy i role (FR-01, FR-02), uwagi recenzentów (FR-16).
