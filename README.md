@@ -1,4 +1,4 @@
-# System układania planu zajęć – WMiI UAM
+# System układania planu zajęć – WMI UAM
 
 Aplikacja webowa wspierająca planistę dziekanatu: import danych, automatyczne generowanie
 propozycji planu (OR-Tools CP-SAT), ręczna korekta z wykrywaniem kolizji, wersje planu,
